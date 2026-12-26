@@ -2,18 +2,23 @@
   "package_id": "com.doodle.mochimessage",
   "edition": "202601",
   "name": "Mochi Message",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "min_app_version": "2.0.0",
   "min_sdk_version": "0.0.10",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "もちとのメッセージ送受信",
+      "desc": "もちとのメッセージ送受信と音声文字起こし",
       "whitelist": [
         "https://raw.githubusercontent.com",
-        "https://formsubmit.co"
+        "https://formsubmit.co",
+        "wss://api.deepgram.com"
       ]
+    },
+    {
+      "name": "g2-microphone",
+      "desc": "音声で返信するためグラスのマイクを使います"
     }
   ],
   "supported_languages": [

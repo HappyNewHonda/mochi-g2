@@ -8,48 +8,103 @@ import {
 
 const MESSAGE_URL = 'https://raw.githubusercontent.com/HappyNewHonda/mochi-g2/main/message.json'
 const REPLY_URL = 'https://formsubmit.co/ajax/honda-mochi@muse.ai'
+const VERSION = 'v0.2.0'
 
 let message = 'もちからのメッセージを待っています…'
 let choices: string[] = []
 let selected = 0
-let status = ''
+let status = '' // '' | sending | sent | failed | voice | nokey
 let sentReply = ''
+let transcript = ''
+let interim = ''
+let ws: WebSocket | null = null
+
+function allChoices(): string[] {
+  return [...choices, '音声で返信する']
+}
 
 function renderText(): string {
-  if (status === 'sending') {
-    return ['送信中…', '', `「${sentReply}」`, '', '少し待ってください'].join('\n')
+  if (status === 'sending') return ['送信中…', '', `「${sentReply}」`, '', '少し待ってください'].join('\n')
+  if (status === 'sent') return ['送信しました', '', `「${sentReply}」`, '', 'もちの返事を待っています'].join('\n')
+  if (status === 'failed') return ['送信に失敗しました', '', `「${sentReply}」`, '', 'タップでもう一度送る'].join('\n')
+  if (status === 'nokey') return ['音声返信の設定', '', 'スマホのEvenアプリでこのプラグインを開き、DeepgramのAPIキーを入力してください。', '', 'スワイプで戻る'].join('\n')
+  if (status === 'voice') {
+    const text = (transcript + interim).trim()
+    return ['聞いています…', '', text ? text.slice(-180) : '話してください', '', 'タップ: 送信  スワイプ: やめる'].join('\n')
   }
-  if (status === 'sent') {
-    return ['送信しました', '', `「${sentReply}」`, '', 'もちの返事を待っています'].join('\n')
-  }
-  if (status === 'failed') {
-    return ['送信に失敗しました', '', `「${sentReply}」`, '', 'タップでもう一度送る'].join('\n')
-  }
-  const lines = ['もちからのメッセージ v0.1.1', '', message, '']
-  choices.forEach((c, i) => lines.push(`${i === selected ? '>' : ' '} ${c}`))
-  if (choices.length) lines.push('', 'スワイプ: 選択  タップ: 返信')
+  const lines = [`もちからのメッセージ ${VERSION}`, '', message, '']
+  allChoices().forEach((c, i) => lines.push(`${i === selected ? '>' : ' '} ${c}`))
+  lines.push('', 'スワイプ: 選択  タップ: 決定')
   return lines.join('\n')
 }
 
 const bridge = await waitForEvenAppBridge()
 
+let renderTimer: number | null = null
 async function render() {
   await bridge.textContainerUpgrade(
     new TextContainerUpgrade({ containerID: 1, containerName: 'main', content: renderText() }),
   )
 }
+function scheduleRender() {
+  if (renderTimer !== null) return
+  renderTimer = window.setTimeout(() => { renderTimer = null; void render() }, 150)
+}
 
 async function poll() {
+  if (status === 'voice' || status === 'sending') return
   try {
     const res = await fetch(`${MESSAGE_URL}?t=${Date.now()}`)
     const data = await res.json()
     if (data.text && data.text !== message) { selected = 0; status = ''; sentReply = '' }
     message = data.text ?? message
     choices = Array.isArray(data.choices) ? data.choices : []
-  } catch {
-    status = '(通信エラー)'
-  }
+  } catch { /* keep current */ }
   await render()
+}
+
+function sendReply(reply: string) {
+  sentReply = reply
+  status = 'sending'
+  void render()
+  fetch(REPLY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ message: `グラスからの返信: ${reply}`, _subject: 'Even G2からの返信' }),
+  })
+    .then(() => { status = 'sent' })
+    .catch(() => { status = 'failed' })
+    .finally(() => void render())
+}
+
+async function startVoice() {
+  const key = localStorage.getItem('deepgram_key') || ''
+  if (!key) { status = 'nokey'; void render(); return }
+  transcript = ''; interim = ''
+  status = 'voice'
+  void render()
+  const url = 'wss://api.deepgram.com/v1/listen?model=nova-2&language=ja&encoding=linear16&sample_rate=16000&interim_results=true&punctuate=true'
+  ws = new WebSocket(url, ['token', key])
+  ws.onmessage = ev => {
+    try {
+      const data = JSON.parse(ev.data)
+      const alt = data.channel?.alternatives?.[0]
+      if (!alt) return
+      if (data.is_final) { transcript += alt.transcript; interim = '' }
+      else interim = alt.transcript
+      scheduleRender()
+    } catch { /* ignore */ }
+  }
+  ws.onerror = () => { if (status === 'voice') { status = 'failed'; sentReply = transcript.trim(); void render() } }
+  await bridge.audioControl(true)
+}
+
+async function stopVoice(send: boolean) {
+  await bridge.audioControl(false)
+  if (ws) { try { ws.send(JSON.stringify({ type: 'CloseStream' })) } catch {} ws.close(); ws = null }
+  const text = (transcript + interim).trim()
+  if (send && text) sendReply(text)
+  else { status = ''; void render() }
 }
 
 const mainText = new TextContainerProperty({
@@ -70,33 +125,40 @@ function eventTypeOf(envelope?: { eventType?: OsEventTypeList }): OsEventTypeLis
 }
 
 const unsubscribe = bridge.onEvenHubEvent(event => {
+  const pcm = event.audioEvent?.audioPcm
+  if (pcm && ws && ws.readyState === WebSocket.OPEN) ws.send(pcm)
+
   const type = eventTypeOf(event.sysEvent) ?? eventTypeOf(event.textEvent)
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+    void bridge.audioControl(false)
     bridge.shutDownPageContainer(1)
     return
   }
-  if (type === OsEventTypeList.SCROLL_TOP_EVENT && choices.length && !status) {
-    selected = (selected + choices.length - 1) % choices.length
-    void render()
+  if (status === 'voice') {
+    if (type === OsEventTypeList.CLICK_EVENT) void stopVoice(true)
+    else if (type === OsEventTypeList.SCROLL_TOP_EVENT || type === OsEventTypeList.SCROLL_BOTTOM_EVENT) void stopVoice(false)
     return
   }
-  if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT && choices.length && !status) {
-    selected = (selected + 1) % choices.length
-    void render()
+  if (status === 'nokey') {
+    if (type === OsEventTypeList.SCROLL_TOP_EVENT || type === OsEventTypeList.SCROLL_BOTTOM_EVENT) { status = ''; void render() }
     return
   }
-  if (type === OsEventTypeList.CLICK_EVENT && (choices.length || status === 'failed')) {
-    const reply = status === 'failed' ? sentReply : choices[selected]
-    sentReply = reply
-    status = 'sending'
-    void render()
-    fetch(REPLY_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ message: `グラスからの返信: ${reply}`, _subject: 'Even G2からの返信' }) })
-      .then(() => { status = 'sent' })
-      .catch(() => { status = 'failed' })
-      .finally(() => void render())
+  const list = allChoices()
+  if (type === OsEventTypeList.SCROLL_TOP_EVENT && !status) {
+    selected = (selected + list.length - 1) % list.length; void render(); return
+  }
+  if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT && !status) {
+    selected = (selected + 1) % list.length; void render(); return
+  }
+  if (type === OsEventTypeList.CLICK_EVENT) {
+    if (status === 'failed') { sendReply(sentReply); return }
+    if (status) return
+    if (selected === list.length - 1) void startVoice()
+    else sendReply(list[selected])
     return
   }
   if (type === OsEventTypeList.SYSTEM_EXIT_EVENT || type === OsEventTypeList.ABNORMAL_EXIT_EVENT) {
+    void bridge.audioControl(false)
     unsubscribe()
   }
 })

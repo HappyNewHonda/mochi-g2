@@ -29,7 +29,15 @@
     </style>
   </head>
   <body>
-    <div id="app">Companion app is running. Check the glasses display.</div>
+    <div id="app"><div>
+<p>もちメッセージ<br>音声返信にはDeepgramのAPIキーが必要です。</p>
+<input id="key" type="password" placeholder="Deepgram APIキー" style="width:260px;padding:8px">
+<br><br><button id="save" style="padding:8px 20px">保存</button>
+<p id="msg"></p></div></div>
+<script>
+const k=document.getElementById('key');k.value=localStorage.getItem('deepgram_key')||'';
+document.getElementById('save').onclick=()=>{localStorage.setItem('deepgram_key',k.value.trim());document.getElementById('msg').textContent='保存しました。グラスで音声返信を試してください。';};
+</script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
