@@ -13,12 +13,21 @@ let message = 'もちからのメッセージを待っています…'
 let choices: string[] = []
 let selected = 0
 let status = ''
+let sentReply = ''
 
 function renderText(): string {
+  if (status === 'sending') {
+    return ['送信中…', '', `「${sentReply}」`, '', '少し待ってください'].join('\n')
+  }
+  if (status === 'sent') {
+    return ['送信しました', '', `「${sentReply}」`, '', 'もちの返事を待っています'].join('\n')
+  }
+  if (status === 'failed') {
+    return ['送信に失敗しました', '', `「${sentReply}」`, '', 'タップでもう一度送る'].join('\n')
+  }
   const lines = ['もちからのメッセージ', '', message, '']
   choices.forEach((c, i) => lines.push(`${i === selected ? '>' : ' '} ${c}`))
   if (choices.length) lines.push('', 'スワイプ: 選択  タップ: 返信')
-  if (status) lines.push(status)
   return lines.join('\n')
 }
 
@@ -34,7 +43,7 @@ async function poll() {
   try {
     const res = await fetch(`${MESSAGE_URL}?t=${Date.now()}`)
     const data = await res.json()
-    if (data.text && data.text !== message) { selected = 0; status = '' }
+    if (data.text && data.text !== message) { selected = 0; status = ''; sentReply = '' }
     message = data.text ?? message
     choices = Array.isArray(data.choices) ? data.choices : []
   } catch {
@@ -66,23 +75,24 @@ const unsubscribe = bridge.onEvenHubEvent(event => {
     bridge.shutDownPageContainer(1)
     return
   }
-  if (type === OsEventTypeList.SCROLL_TOP_EVENT && choices.length) {
+  if (type === OsEventTypeList.SCROLL_TOP_EVENT && choices.length && !status) {
     selected = (selected + choices.length - 1) % choices.length
     void render()
     return
   }
-  if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT && choices.length) {
+  if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT && choices.length && !status) {
     selected = (selected + 1) % choices.length
     void render()
     return
   }
-  if (type === OsEventTypeList.CLICK_EVENT && choices.length) {
-    const reply = choices[selected]
-    status = '送信中…'
+  if (type === OsEventTypeList.CLICK_EVENT && (choices.length || status === 'failed')) {
+    const reply = status === 'failed' ? sentReply : choices[selected]
+    sentReply = reply
+    status = 'sending'
     void render()
     fetch(REPLY_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ message: `グラスからの返信: ${reply}`, _subject: 'Even G2からの返信' }) })
-      .then(() => { status = `返信しました: ${reply}`; choices = [] })
-      .catch(() => { status = '送信に失敗しました' })
+      .then(() => { status = 'sent' })
+      .catch(() => { status = 'failed' })
       .finally(() => void render())
     return
   }
