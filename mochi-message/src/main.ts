@@ -9,7 +9,7 @@ import {
 
 const MESSAGE_URL = 'https://raw.githubusercontent.com/HappyNewHonda/mochi-g2/main/message.json'
 const REPLY_URL = 'https://formsubmit.co/ajax/honda-mochi@muse.ai'
-const VERSION = 'v0.4.0'
+const VERSION = 'v0.4.1'
 
 let message = 'もちからのメッセージを待っています…'
 let status = '' // '' | voice | sending | sent | failed | nokey
@@ -27,7 +27,8 @@ function renderText(): string {
     const text = (transcript + interim).trim()
     return ['聞いています…', '', text ? text.slice(-180) : '話してください', '', '左タップ: 再入力  右タップ: 送信'].join('\n')
   }
-  return [`もちからのメッセージ ${VERSION}`, '', message, '', '左タップ: 音声で返信'].join('\n')
+  const hasToken = !!(localStorage.getItem('github_token') || '')
+  return [`もちからのメッセージ ${VERSION}${hasToken ? ' 高速' : ' メール'}`, '', message, '', '左タップ: 音声で返信'].join('\n')
 }
 
 const bridge = await waitForEvenAppBridge()
@@ -71,6 +72,11 @@ function sendReply(reply: string) {
         body: JSON.stringify({ message: `グラスからの返信: ${reply}`, _subject: 'Even G2からの返信' }),
       })
   request
+    .catch(() => fetch(REPLY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ message: `グラスからの返信: ${reply}`, _subject: 'Even G2からの返信' }),
+    }))
     .then(() => { status = 'sent' })
     .catch(() => { status = 'failed' })
     .finally(() => void render())
