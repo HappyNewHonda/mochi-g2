@@ -33,10 +33,12 @@
 <p>もちメッセージ<br>音声返信にはDeepgramのAPIキーが必要です。</p>
 <input id="key" type="password" placeholder="Deepgram APIキー" style="width:260px;padding:8px">
 <br><br><button id="save" style="padding:8px 20px">保存</button>
+<p>返信を速くするにはGitHubトークンも入力してください。</p>
+<input id="ghtoken" type="password" placeholder="GitHubトークン" style="width:260px;padding:8px">
 <p id="msg"></p></div></div>
 <script>
-const k=document.getElementById('key');k.value=localStorage.getItem('deepgram_key')||'';
-document.getElementById('save').onclick=()=>{localStorage.setItem('deepgram_key',k.value.trim());document.getElementById('msg').textContent='保存しました。グラスで音声返信を試してください。';};
+const k=document.getElementById('key');k.value=localStorage.getItem('deepgram_key')||'';const g=document.getElementById('ghtoken');g.value=localStorage.getItem('github_token')||'';
+document.getElementById('save').onclick=()=>{localStorage.setItem('deepgram_key',k.value.trim());localStorage.setItem('github_token',g.value.trim());document.getElementById('msg').textContent='保存しました。グラスで音声返信を試してください。';};
 </script>
     <script type="module" src="/src/main.ts"></script>
   </body>

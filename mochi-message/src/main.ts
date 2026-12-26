@@ -8,7 +8,7 @@ import {
 
 const MESSAGE_URL = 'https://raw.githubusercontent.com/HappyNewHonda/mochi-g2/main/message.json'
 const REPLY_URL = 'https://formsubmit.co/ajax/honda-mochi@muse.ai'
-const VERSION = 'v0.2.0'
+const VERSION = 'v0.3.0'
 
 let message = 'もちからのメッセージを待っています…'
 let choices: string[] = []
@@ -67,11 +67,19 @@ function sendReply(reply: string) {
   sentReply = reply
   status = 'sending'
   void render()
-  fetch(REPLY_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ message: `グラスからの返信: ${reply}`, _subject: 'Even G2からの返信' }),
-  })
+  const ghToken = localStorage.getItem('github_token') || ''
+  const request = ghToken
+    ? fetch('https://api.github.com/repos/HappyNewHonda/mochi-g2/issues/1/comments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/vnd.github+json', Authorization: `Bearer ${ghToken}` },
+        body: JSON.stringify({ body: `グラスからの返信: ${reply}` }),
+      }).then(r => { if (!r.ok) throw new Error(String(r.status)) })
+    : fetch(REPLY_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ message: `グラスからの返信: ${reply}`, _subject: 'Even G2からの返信' }),
+      })
+  request
     .then(() => { status = 'sent' })
     .catch(() => { status = 'failed' })
     .finally(() => void render())
