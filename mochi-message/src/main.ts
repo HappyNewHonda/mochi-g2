@@ -4,38 +4,30 @@ import {
   CreateStartUpPageContainer,
   TextContainerUpgrade,
   OsEventTypeList,
+  EventSourceType,
 } from '@evenrealities/even_hub_sdk'
 
 const MESSAGE_URL = 'https://raw.githubusercontent.com/HappyNewHonda/mochi-g2/main/message.json'
 const REPLY_URL = 'https://formsubmit.co/ajax/honda-mochi@muse.ai'
-const VERSION = 'v0.3.0'
+const VERSION = 'v0.4.0'
 
 let message = 'もちからのメッセージを待っています…'
-let choices: string[] = []
-let selected = 0
-let status = '' // '' | sending | sent | failed | voice | nokey
+let status = '' // '' | voice | sending | sent | failed | nokey
 let sentReply = ''
 let transcript = ''
 let interim = ''
 let ws: WebSocket | null = null
 
-function allChoices(): string[] {
-  return [...choices, '音声で返信する']
-}
-
 function renderText(): string {
   if (status === 'sending') return ['送信中…', '', `「${sentReply}」`, '', '少し待ってください'].join('\n')
   if (status === 'sent') return ['送信しました', '', `「${sentReply}」`, '', 'もちの返事を待っています'].join('\n')
-  if (status === 'failed') return ['送信に失敗しました', '', `「${sentReply}」`, '', 'タップでもう一度送る'].join('\n')
-  if (status === 'nokey') return ['音声返信の設定', '', 'スマホのEvenアプリでこのプラグインを開き、DeepgramのAPIキーを入力してください。', '', 'スワイプで戻る'].join('\n')
+  if (status === 'failed') return ['送信に失敗しました', '', `「${sentReply}」`, '', '右タップ: 再送  左タップ: やり直す'].join('\n')
+  if (status === 'nokey') return ['音声入力の設定', '', 'スマホのEvenアプリでこのプラグインを開き、DeepgramのAPIキーを入力してください。'].join('\n')
   if (status === 'voice') {
     const text = (transcript + interim).trim()
-    return ['聞いています…', '', text ? text.slice(-180) : '話してください', '', 'タップ: 送信  スワイプ: やめる'].join('\n')
+    return ['聞いています…', '', text ? text.slice(-180) : '話してください', '', '左タップ: 再入力  右タップ: 送信'].join('\n')
   }
-  const lines = [`もちからのメッセージ ${VERSION}`, '', message, '']
-  allChoices().forEach((c, i) => lines.push(`${i === selected ? '>' : ' '} ${c}`))
-  lines.push('', 'スワイプ: 選択  タップ: 決定')
-  return lines.join('\n')
+  return [`もちからのメッセージ ${VERSION}`, '', message, '', '左タップ: 音声で返信'].join('\n')
 }
 
 const bridge = await waitForEvenAppBridge()
@@ -56,9 +48,8 @@ async function poll() {
   try {
     const res = await fetch(`${MESSAGE_URL}?t=${Date.now()}`)
     const data = await res.json()
-    if (data.text && data.text !== message) { selected = 0; status = ''; sentReply = '' }
+    if (data.text && data.text !== message) { status = ''; sentReply = '' }
     message = data.text ?? message
-    choices = Array.isArray(data.choices) ? data.choices : []
   } catch { /* keep current */ }
   await render()
 }
@@ -91,6 +82,7 @@ async function startVoice() {
   transcript = ''; interim = ''
   status = 'voice'
   void render()
+  if (ws) { try { ws.close() } catch {} ws = null }
   const url = 'wss://api.deepgram.com/v1/listen?model=nova-2&language=ja&encoding=linear16&sample_rate=16000&interim_results=true&punctuate=true'
   ws = new WebSocket(url, ['token', key])
   ws.onmessage = ev => {
@@ -103,15 +95,14 @@ async function startVoice() {
       scheduleRender()
     } catch { /* ignore */ }
   }
-  ws.onerror = () => { if (status === 'voice') { status = 'failed'; sentReply = transcript.trim(); void render() } }
   await bridge.audioControl(true)
 }
 
-async function stopVoice(send: boolean) {
+async function finishVoice() {
   await bridge.audioControl(false)
   if (ws) { try { ws.send(JSON.stringify({ type: 'CloseStream' })) } catch {} ws.close(); ws = null }
   const text = (transcript + interim).trim()
-  if (send && text) sendReply(text)
+  if (text) sendReply(text)
   else { status = ''; void render() }
 }
 
@@ -137,36 +128,35 @@ const unsubscribe = bridge.onEvenHubEvent(event => {
   if (pcm && ws && ws.readyState === WebSocket.OPEN) ws.send(pcm)
 
   const type = eventTypeOf(event.sysEvent) ?? eventTypeOf(event.textEvent)
+  const source = event.sysEvent?.eventSource
+  const isLeft = source === EventSourceType.TOUCH_EVENT_FROM_GLASSES_L
+  // 右タップ（リング含む・不明時は右扱い）
+  const isRight = !isLeft
+
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
     void bridge.audioControl(false)
     bridge.shutDownPageContainer(1)
     return
   }
+  // スクロールは誤タップ防止のため無視する
+  if (type !== OsEventTypeList.CLICK_EVENT) {
+    if (type === OsEventTypeList.SYSTEM_EXIT_EVENT || type === OsEventTypeList.ABNORMAL_EXIT_EVENT) {
+      void bridge.audioControl(false)
+      unsubscribe()
+    }
+    return
+  }
   if (status === 'voice') {
-    if (type === OsEventTypeList.CLICK_EVENT) void stopVoice(true)
-    else if (type === OsEventTypeList.SCROLL_TOP_EVENT || type === OsEventTypeList.SCROLL_BOTTOM_EVENT) void stopVoice(false)
+    if (isLeft) void startVoice() // 再入力
+    else if (isRight) void finishVoice() // 送信
     return
   }
-  if (status === 'nokey') {
-    if (type === OsEventTypeList.SCROLL_TOP_EVENT || type === OsEventTypeList.SCROLL_BOTTOM_EVENT) { status = ''; void render() }
+  if (status === 'failed') {
+    if (isRight) sendReply(sentReply)
+    else void startVoice()
     return
   }
-  const list = allChoices()
-  if (type === OsEventTypeList.SCROLL_TOP_EVENT && !status) {
-    selected = (selected + list.length - 1) % list.length; void render(); return
-  }
-  if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT && !status) {
-    selected = (selected + 1) % list.length; void render(); return
-  }
-  if (type === OsEventTypeList.CLICK_EVENT) {
-    if (status === 'failed') { sendReply(sentReply); return }
-    if (status) return
-    if (selected === list.length - 1) void startVoice()
-    else sendReply(list[selected])
-    return
-  }
-  if (type === OsEventTypeList.SYSTEM_EXIT_EVENT || type === OsEventTypeList.ABNORMAL_EXIT_EVENT) {
-    void bridge.audioControl(false)
-    unsubscribe()
-  }
+  if (status === 'sending') return
+  // 待機中・送信済み・キー未設定：左タップで音声入力開始
+  if (isLeft) void startVoice()
 })
