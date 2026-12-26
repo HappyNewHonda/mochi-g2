@@ -25,7 +25,7 @@ function renderText(): string {
   if (status === 'failed') {
     return ['送信に失敗しました', '', `「${sentReply}」`, '', 'タップでもう一度送る'].join('\n')
   }
-  const lines = ['もちからのメッセージ', '', message, '']
+  const lines = ['もちからのメッセージ v0.1.1', '', message, '']
   choices.forEach((c, i) => lines.push(`${i === selected ? '>' : ' '} ${c}`))
   if (choices.length) lines.push('', 'スワイプ: 選択  タップ: 返信')
   return lines.join('\n')
