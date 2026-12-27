@@ -9,19 +9,20 @@ import {
 
 const MESSAGE_URL = 'https://raw.githubusercontent.com/HappyNewHonda/mochi-g2/main/message.json'
 const REPLY_URL = 'https://formsubmit.co/ajax/honda-mochi@muse.ai'
-const VERSION = 'v0.4.1'
+const VERSION = 'v0.4.2'
 
 let message = 'もちからのメッセージを待っています…'
 let status = '' // '' | voice | sending | sent | failed | nokey
 let sentReply = ''
+let lastError = ''
 let transcript = ''
 let interim = ''
 let ws: WebSocket | null = null
 
 function renderText(): string {
   if (status === 'sending') return ['送信中…', '', `「${sentReply}」`, '', '少し待ってください'].join('\n')
-  if (status === 'sent') return ['送信しました', '', `「${sentReply}」`, '', 'もちの返事を待っています'].join('\n')
-  if (status === 'failed') return ['送信に失敗しました', '', `「${sentReply}」`, '', '右タップ: 再送  左タップ: やり直す'].join('\n')
+  if (status === 'sent') return ['送信しました', lastError, `「${sentReply}」`, '', 'もちの返事を待っています'].join('\n')
+  if (status === 'failed') return ['送信に失敗しました', lastError, `「${sentReply}」`, '', '右タップ: 再送  左タップ: やり直す'].join('\n')
   if (status === 'nokey') return ['音声入力の設定', '', 'スマホのEvenアプリでこのプラグインを開き、DeepgramのAPIキーを入力してください。'].join('\n')
   if (status === 'voice') {
     const text = (transcript + interim).trim()
@@ -57,6 +58,7 @@ async function poll() {
 
 function sendReply(reply: string) {
   sentReply = reply
+  lastError = ''
   status = 'sending'
   void render()
   const ghToken = localStorage.getItem('github_token') || ''
@@ -65,7 +67,7 @@ function sendReply(reply: string) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/vnd.github+json', Authorization: `Bearer ${ghToken}` },
         body: JSON.stringify({ body: `グラスからの返信: ${reply}` }),
-      }).then(r => { if (!r.ok) throw new Error(String(r.status)) })
+      }).then(async r => { if (!r.ok) { lastError = `GitHubエラー ${r.status}`; throw new Error(String(r.status)) } })
     : fetch(REPLY_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
